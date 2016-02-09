@@ -7,7 +7,7 @@ Feel free to copy, use and enjoy according to the license provided.
 #ifndef LIBASYNC_H
 #define LIBASYNC_H
 
-#define LIBASYNC_VERSION 0.1.0
+#define LIBASYNC_VERSION 0.1.2
 
 // defines the type async_p (async pointer).
 // the structure is defined to contain the thread pool's internal data as well
@@ -39,13 +39,22 @@ extern const struct AsyncAPI {
   async_p (*new)(int threads,
                  void (*on_thread_init)(async_p async, void* arg),
                  void* arg);
-  // Asyn.run(async, task, arg) sends tasks to the asynchronous event queue.
+  /** Asyn.run(async, task, arg) sends tasks to the asynchronous event queue. */
   int (*run)(async_p self, void (*task)(void*), void* arg);
-  // Async.finish(async) will gracefully close down the async object,
-  // completing any scheduled tasks and freeing any related resources.
-  //
-  // This function will wait for all scheduled tasks to complete before it
-  // returns.
+  /** Async.signal(async) will gracefully signal the async object to finish up.
+   */
+  void (*signal)(async_p self);
+  /** Async.wait(async) will wait for the async object to, without sending a
+  signal. */
+  void (*wait)(async_p self);
+  /** Async.finish(async) will gracefully close down the async object,
+  completing any scheduled tasks and freeing any related resources.
+
+  This function will wait for all scheduled tasks to complete before it
+  returns.
+
+  This is equivilent to calling: `Async.signal(async); Async.wait(async);`
+  */
   void (*finish)(async_p self);
   // Async.kill(async) will destroy the async object, freeing all memory and
   // destroying the queue. Some background tasks might run to completion, but
