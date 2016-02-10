@@ -1,7 +1,7 @@
 NAME=tryme
 CC=@gcc
 DB=@lldb
-LIBS=
+LIBS= -pthread
 INCLUDE= /usr/local/include,./include,./lib
 CFLAGS=-Wall -g -O3 -I$(INCLUDE)
 BINDIR=./../tmp
@@ -18,7 +18,7 @@ build: $(OBJS)
 	$(CC) -o $(BIN) $^ $(CFLAGS) $(LIBS)
 
 $(BUILDDIR)/%.o: $(SRC)/%.c # $(SRC)/%.h
-	$(CC) -o $@ -c $^ $(CFLAGS) $(LIBS)
+	$(CC) -o $@ -c $^ $(CFLAGS)
 
 clean_build:
 	-@rm $(BUILDDIR)/*.o
