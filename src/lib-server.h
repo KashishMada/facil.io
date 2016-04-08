@@ -7,7 +7,7 @@ Feel free to copy, use and enjoy according to the license provided.
 #ifndef LIB_SERVER_H
 #define LIB_SERVER_H
 
-#define LIB_SERVER_VERSION "0.2.3"
+#define LIB_SERVER_VERSION "3.0"
 
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
@@ -100,25 +100,31 @@ ServerSettings structure and start the server is a simple manner.
 /**************************************************************************/ /**
 * The Protocol
 
-the Protocol struct defines the callbacks used for the connection and sets the
+The Protocol struct defines the callbacks used for the connection and sets the
 behaviour for the connection's protocol.
+
+All the callbacks recieve a unique connection ID (a semi UUID) that can be
+converted to the original file descriptor if in need.
+
+This allows the Server API to prevent old connection handles from sending data
+to new connections after a file descriptor is "recycled" by the OS.
 */
 struct Protocol {
   /** a string to identify the protocol's service (i.e. "http"). */
   char* service;
   /** called when a connection is opened */
-  void (*on_open)(struct Server*, int sockfd);
+  void (*on_open)(server_pt, uint64_t connection_id);
   /** called when a data is available */
-  void (*on_data)(struct Server*, int sockfd);
+  void (*on_data)(server_pt, uint64_t connection_id);
   /** called when the socket is ready to be written to. */
-  void (*on_ready)(struct Server*, int sockfd);
+  void (*on_ready)(server_pt, uint64_t connection_id);
   /** called when the server is shutting down,
    * but before closing the connection. */
-  void (*on_shutdown)(struct Server*, int sockfd);
+  void (*on_shutdown)(server_pt, uint64_t connection_id);
   /** called when the connection was closed */
-  void (*on_close)(struct Server*, int sockfd);
+  void (*on_close)(server_pt, uint64_t connection_id);
   /** called when the connection's timeout was reached */
-  void (*ping)(struct Server*, int sockfd);
+  void (*ping)(server_pt, uint64_t connection_id);
 };
 
 /**************************************************************************/ /**
@@ -138,13 +144,13 @@ struct ServerSettings {
   /** called when the server starts, allowing for further initialization, such
   as timed event scheduling.
   this will be called seperately for every process. */
-  void (*on_init)(struct Server* server);
+  void (*on_init)(server_pt server);
   /** called when the server is done, to clean up any leftovers. */
-  void (*on_finish)(struct Server* server);
+  void (*on_finish)(server_pt server);
   /** called whenever an event loop had cycled (a "tick"). */
-  void (*on_tick)(struct Server* server);
+  void (*on_tick)(server_pt server);
   /** called if an event loop cycled with no pending events. */
-  void (*on_idle)(struct Server* server);
+  void (*on_idle)(server_pt server);
   /** a NULL terminated string for when the server is busy (defaults to NULL, a
    * simple disconnection with no message). */
   char* busy_msg;
@@ -161,8 +167,43 @@ struct ServerSettings {
   int processes;
   /** Sets the timeout for new connections (up to 255 seconds). defaults to 5
    * seconds. */
-  unsigned char timeout;
+  uint8_t timeout;
 };
+
+/**************************************************************************/ /**
+* Connection UUID data
+
+Connection UUIDs are used to enhance the security of this library.
+
+Multi-threaded and multi process server platforms run the risk that a slow
+response might be sent to a new client, after an old client (using the same file
+descriptor) was disconnected).
+
+This risk is rather small - a connection needs to be terminated before the
+response is received, the system needs to recognize the termination and a new
+client needs to be connected before the response had completed... but, the
+busier the server the more it is likely to occur.
+
+To prevent slow running tasks from sending data to new connections, we use a
+UUID per connection.
+
+The callbacks are oblivious to the fact, unless wishing to perform tasks
+directly using the file descriptor.
+*/
+
+/** the connection UUID type */
+union fd_id {
+  struct {
+    uint32_t fd;
+    uint32_t counter;
+  } data;
+  uint64_t uuid;
+};
+
+/** Convert a server's UUID to it's raw file descriptor value. This is NOT safe,
+ * as the connection might be invalid. Check the connection's validity before
+ * using the resulting fd.*/
+#define server_uuid_to_fd(conn) ((union fd_id)(conn)).data.fd
 
 /**************************************************************************/ /**
 * The Server API
@@ -180,11 +221,11 @@ extern const struct Server__API____ {
   */
 
   /** Returns the originating process pid */
-  pid_t (*root_pid)(struct Server* server);
+  pid_t (*root_pid)(server_pt server);
   /** Allows direct access to the reactor object. use with care. */
-  struct Reactor* (*reactor)(struct Server* server);
+  struct Reactor* (*reactor)(server_pt server);
   /** Allows direct access to the server's original settings. use with care. */
-  struct ServerSettings* (*settings)(struct Server* server);
+  struct ServerSettings* (*settings)(server_pt server);
   /**
   Returns the adjusted capacity for any server instance on the system.
 
@@ -194,6 +235,10 @@ extern const struct Server__API____ {
   processing.
   */
   long (*capacity)(void);
+  /** Returns the file descriptor belonging to the connection's UUID, if
+   * available. Returns -1 if the connection is closed (we cannot use 0 since 0
+   * is potentially a valid file descriptor). */
+  int (*to_fd)(server_pt server, uint64_t connection_id);
 
   /****************************************************************************
   * Server actions
@@ -208,7 +253,7 @@ extern const struct Server__API____ {
   */
   int (*listen)(struct ServerSettings);
   /** stops a specific server, closing any open connections. */
-  void (*stop)(struct Server* server);
+  void (*stop)(server_pt server);
   /** stops any and all server instances, closing any open connections. */
   void (*stop_all)(void);
 
@@ -221,29 +266,35 @@ extern const struct Server__API____ {
   Protected callbacks include only the `on_message` callback and tasks forwarded
   to the connection using the `td_task` or `each` functions.
   */
-  unsigned char (*is_busy)(struct Server* server, int sockfd);
+  uint8_t (*is_busy)(server_pt server, uint64_t connection_id);
+  /** Returns true if the connection's UUID points to a valid connection (valid
+   * meanning `on_close` wasn't called and processed just yet).
+  */
+  uint8_t (*is_open)(server_pt server, uint64_t connection_id);
   /** Retrives the active protocol object for the requested file descriptor. */
-  struct Protocol* (*get_protocol)(struct Server* server, int sockfd);
+  struct Protocol* (*get_protocol)(server_pt server, uint64_t connection_id);
   /**
   Sets the active protocol object for the requested file descriptor.
 
   Returns -1 on error (i.e. connection closed), otherwise returns 0.
   */
-  int (*set_protocol)(struct Server* server,
-                      int sockfd,
+  int (*set_protocol)(server_pt server,
+                      uint64_t connection_id,
                       struct Protocol* new_protocol);
   /** retrives an opaque pointer set by `set_udata` and associated with the
   connection.
 
   since no new connections are expected on fd == 0..2, it's possible to store
   global data in these locations. */
-  void* (*get_udata)(struct Server* server, int sockfd);
+  void* (*get_udata)(server_pt server, uint64_t connection_id);
   /** Sets the opaque pointer to be associated with the connection. returns the
   old pointer, if any. */
-  void* (*set_udata)(struct Server* server, int sockfd, void* udata);
+  void* (*set_udata)(server_pt server, uint64_t connection_id, void* udata);
   /** Sets the timeout limit for the specified connectionl, in seconds, up to
   255 seconds (the maximum allowed timeout count). */
-  void (*set_timeout)(struct Server* server, int sockfd, unsigned char timeout);
+  void (*set_timeout)(server_pt server,
+                      uint64_t connection_id,
+                      uint8_t timeout);
 
   /****************************************************************************
   * Socket actions
@@ -253,24 +304,27 @@ extern const struct Server__API____ {
   management system, so that the server can be used also to manage connection
   based resources asynchronously (i.e. database resources etc').
   */
-  int (*attach)(struct Server* server, int sockfd, struct Protocol* protocol);
+  int (*attach)(server_pt server, int fd, struct Protocol* protocol);
   /** Closes the connection.
 
   If any data is waiting to be written, close will
   return immediately and the connection will only be closed once all the data
   was sent. */
-  void (*close)(struct Server* server, int sockfd);
+  void (*close)(server_pt server, uint64_t connection_id);
   /** Hijack a socket (file descriptor) from the server, clearing up it's
   resources. The control of hte socket is totally relinquished.
 
   This method will block until all the data in the buffer is sent before
-  releasing control of the socket. */
-  int (*hijack)(struct Server* server, int sockfd);
+  releasing control of the socket.
+
+  The returned value is the fd for the socket, or -1 on error.
+  */
+  int (*hijack)(server_pt server, uint64_t connection_id);
   /** Counts the number of connections for the specified protocol (NULL = all
   protocols). */
-  long (*count)(struct Server* server, char* service);
+  long (*count)(server_pt server, char* service);
   /// "touches" a socket, reseting it's timeout counter.
-  void (*touch)(struct Server* server, int sockfd);
+  void (*touch)(server_pt server, uint64_t connection_id);
 
   /****************************************************************************
   * Read and Write
@@ -347,7 +401,7 @@ extern const struct Server__API____ {
   */
   void (*rw_hooks)(
       server_pt srv,
-      int sockfd,
+      uint64_t sockfd,
       ssize_t (*reading_hook)(server_pt srv, int fd, void* buffer, size_t size),
       ssize_t (*writing_hook)(server_pt srv, int fd, void* data, size_t len));
 
@@ -359,7 +413,10 @@ extern const struct Server__API____ {
   Returns the number of bytes written to the buffer. Returns 0 if no data was
   available.
   */
-  ssize_t (*read)(server_pt srv, int sockfd, void* buffer, size_t max_len);
+  ssize_t (*read)(server_pt srv,
+                  uint64_t connection_id,
+                  void* buffer,
+                  size_t max_len);
   /** Copies & writes data to the socket, managing an asyncronous buffer.
 
   returns 0 on success. success means that the data is in a buffer waiting to
@@ -368,7 +425,10 @@ extern const struct Server__API____ {
 
   On error, returns -1. Returns 0 on success
   */
-  ssize_t (*write)(server_pt srv, int sockfd, void* data, size_t len);
+  ssize_t (*write)(server_pt srv,
+                   uint64_t connection_id,
+                   void* data,
+                   size_t len);
   /** Writes data to the socket, moving the data's pointer directly to the
   buffer.
 
@@ -376,7 +436,10 @@ extern const struct Server__API____ {
 
   On error, returns -1. Returns 0 on success
   */
-  ssize_t (*write_move)(server_pt srv, int sockfd, void* data, size_t len);
+  ssize_t (*write_move)(server_pt srv,
+                        uint64_t connection_id,
+                        void* data,
+                        size_t len);
   /** Copies & writes data to the socket, managing an asyncronous buffer.
 
   Each call to a `write` function considers it's data atomic (a single package).
@@ -388,7 +451,10 @@ extern const struct Server__API____ {
 
   On error, returns -1. Returns 0 on success
   */
-  ssize_t (*write_urgent)(server_pt srv, int sockfd, void* data, size_t len);
+  ssize_t (*write_urgent)(server_pt srv,
+                          uint64_t connection_id,
+                          void* data,
+                          size_t len);
   /** Writes data to the socket, moving the data's pointer directly to the
   buffer.
 
@@ -404,7 +470,7 @@ extern const struct Server__API____ {
   On error, returns -1. Returns 0 on success
   */
   ssize_t (*write_move_urgent)(server_pt srv,
-                               int sockfd,
+                               uint64_t connection_id,
                                void* data,
                                size_t len);
   /**
@@ -415,7 +481,7 @@ extern const struct Server__API____ {
   The file will be buffered to the socket chunk by chunk, so that memory
   consumption is capped at ~ 64Kb.
   */
-  ssize_t (*sendfile)(server_pt srv, int sockfd, FILE* file);
+  ssize_t (*sendfile)(server_pt srv, uint64_t connection_id, FILE* file);
 
   /****************************************************************************
   * Tasks + Async
@@ -431,26 +497,26 @@ extern const struct Server__API____ {
   (concurrency will be avoided within the context of each connection, except for
   `on_shutdown`, `on_close` and `ping`).
 
-  The `on_finish` callback will be called once the task is finished. Although
-  `on_finish` will receive the originating fd (could be 0), data shouldn't be
-  sent back to the original fd, as it might have closed by the time the tasks
-  have all been performed - and worse, it might have been re-used and it might
-  represent a different client!
+  The `on_finish` callback will be called once the task is finished and it will
+  receive the originating connection's UUID (could be 0). The originating
+  connection might have been closed by that time.
 
-  `each` will accept 0 as the originating fd, if no fd is available - the value
-  will not be checked for errors. If the `fd` is valid, the `on_finish` callback
-  will be performed within the connection's busy "lock".
+  The `service` string (pointer) identifier MUST be a constant string object OR
+  a string that will persist until the `on_finish` callback is called. In other
+  words, either hardcode the string or use `malloc` to allocate it before
+  calling `each` and `free` to release the string from within the `on_finish`
+  callback.
 
   It is recommended the `on_finish` callback is only used to perform any
   resource cleanup necessary.
   */
-  int (*each)(struct Server* server,
-              int origin_fd,
+  int (*each)(server_pt server,
+              uint64_t original_connection,
               char* service,
-              void (*task)(struct Server* server, int target_fd, void* arg),
+              void (*task)(server_pt server, uint64_t connection_id, void* arg),
               void* arg,
-              void (*on_finish)(struct Server* server,
-                                int origin_fd,
+              void (*on_finish)(server_pt server,
+                                uint64_t original_connection,
                                 void* arg));
   /** Schedules a specific task to run for each connection (except the
    * origin connection). The tasks will be performed sequencially, in a
@@ -461,10 +527,10 @@ extern const struct Server__API____ {
    * within the calling connection's lock, so be careful as for possible race
    * conditions.
   */
-  int (*each_block)(struct Server* server,
-                    int fd_originator,
+  int (*each_block)(server_pt server,
+                    uint64_t fd_originator,
                     char* service,
-                    void (*task)(struct Server* server, int fd, void* arg),
+                    void (*task)(server_pt srv, uint64_t c_id, void* arg),
                     void* arg);
   /** Schedules a specific task to run asyncronously for a specific connection.
 
@@ -477,11 +543,11 @@ extern const struct Server__API____ {
   and call the fallback function from within the main task, but other designes
   are valid as well.
   */
-  int (*fd_task)(struct Server* server,
-                 int sockfd,
-                 void (*task)(struct Server* server, int fd, void* arg),
+  int (*fd_task)(server_pt server,
+                 uint64_t sockfd,
+                 void (*task)(server_pt srv, uint64_t connection_id, void* arg),
                  void* arg,
-                 void (*fallback)(struct Server* server, int fd, void* arg));
+                 void (*fallback)(server_pt srv, uint64_t c_id, void* arg));
   /** Runs an asynchronous task, IF threading is enabled (set the
   `threads` to 1 (the default) or greater).
 
@@ -490,7 +556,7 @@ extern const struct Server__API____ {
   Returns -1 on error or 0
   on succeess.
   */
-  int (*run_async)(struct Server* self, void task(void*), void* arg);
+  int (*run_async)(server_pt self, void task(void*), void* arg);
   /** Creates a system timer (at the cost of 1 file descriptor) and pushes the
   timer to the reactor. The task will NOT repeat. Returns -1 on error or the
   new file descriptor on succeess.
@@ -499,7 +565,7 @@ extern const struct Server__API____ {
   block resources from being properly freed (if the timer and the on_close
   object share the same fd number).
   */
-  int (*run_after)(struct Server* self,
+  int (*run_after)(server_pt self,
                    long milliseconds,
                    void task(void*),
                    void* arg);
@@ -512,7 +578,7 @@ extern const struct Server__API____ {
   block resources from being properly freed (if the timer and the on_close
   object share the same fd number).
   */
-  int (*run_every)(struct Server* self,
+  int (*run_every)(server_pt self,
                    long milliseconds,
                    int repetitions,
                    void task(void*),
