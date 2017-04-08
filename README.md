@@ -1,4 +1,4 @@
-# facil.io
+# facil.io - the C WebApp mini-framework
 
 [facil.io](http://facil.io) is the C implementation for the [HTTP/Websockets Ruby Iodine server](https://github.com/boazsegev/iodine), which pretty much explains what [facil.io](http://facil.io) is all about...
 
@@ -6,17 +6,13 @@
 
 [facil.io](http://facil.io) provides a TCP/IP oriented solution for common network service tasks such as HTTP / Websocket servers, web applications and high performance backend servers.
 
-[facil.io](http://facil.io) prefers a TCP/IP specialized solution over a generic one (although it can be easily adopted for UDP and other approaches).
+You can read more about [facil.io](http://facil.io) on the [facil.io](http://facil.io) website.
 
-[facil.io](http://facil.io) includes a number of libraries that work together for a common goal. Some of the libraries (i.e. the thread-pool library `libasync`, the socket library `libsock` and the reactor core `libreact`) can be used independently while others are designed to work together using a modular approach.
+## Three Quick Examples
 
-I got to use this library (including the HTTP server) on Linux, Mac OS X and FreeBSD (I had to edit the `makefile` for each environment).
+Writing HTTP and Websocket services in C is easy with [facil.io](http://facil.io).
 
-**Writing HTTP and Websocket services in C? Easy!**
-
-Websockets and HTTP are super common, so `facil.io` comes with HTTP and Websocket extensions, allowing us to easily write HTTP/1.1 and Websocket services.
-
-The framework's code is heavily documented using comments. You can use Doxygen to create automated documentation for the API.
+### HTTP/1.1
 
 The simplest example, of course, would be the famous "Hello World" application... this is so easy, it's practically boring (so we add custom headers and cookies):
 
@@ -33,7 +29,7 @@ void on_request(http_request_s* request) {
 
 int main() {
   char* public_folder = NULL;
-  // listen on port 3000, any available network binding (0.0.0.0)
+  // listen on port 3000, any available network binding (NULL == 0.0.0.0)
   http1_listen("3000", NULL, .on_request = on_request,
                .public_folder = public_folder);
   // start the server
@@ -41,7 +37,9 @@ int main() {
 }
 ```
 
-But `facil.io` really shines when it comes to Websockets and real-time applications, where the `kqueue`/`epoll` engine gives the framework a high performance running start.
+### Websockets
+
+[facil.io](http://facil.io) really shines when it comes to Websockets and real-time applications, where the `kqueue`/`epoll` engine gives the framework a high performance running start.
 
 Here's a full-fledge example of a Websocket echo server, a Websocket broadcast server and an HTTP "Hello World" (with an optional static file service) all rolled into one:
 
@@ -149,7 +147,7 @@ int main(int argc, char const* argv[]) {
 }
 ```
 
-**Simple API (Echo example)**
+### A Custom Protocol (an Echo example)
 
 [facil.io](http://facil.io)'s API is designed for both simplicity and an object oriented approach, using network protocol objects and structs to avoid bloating function arguments and to provide sensible default behavior.
 
@@ -216,82 +214,7 @@ int main(int argc, char const * argv[]) {
 }
 ```
 
-
-**SSL/TLS?** - possible, but you'll have to write it in.
-
-Since most web applications (Node.js, Ruby etc') end up running behind load balancers and proxies, it is often that the SSL layer is handled by intermediaries.
-
-But, if you need to expose the application directly to the web, it is possible to implement SSL/TLS support using `libsock`'s read/write hooks.
-
-Since `libserver` utilizes `libsock` for socket communication (leveraging it's user-land buffer and other features), any RW hooks assigned be utilized for the specified connection.
-
-Using `libsock`'s read-write hooks (`sock_rw_hook_set`) allows us to use an underlaying TLS/SSL library to send data securely. Use `sock_uuid2fd` to convert a connection's UUID to it's system assigned `fd`.
-
-I did not write a TLS implementation since I'm still looking into OpenSSL alternatives (which has a difficult API and I fear for it's thread safety as far as concurrency goes) and since it isn't a priority for many use-cases (such as fast micro-services running behind a load-balancer/proxy that manages the SSL/TLS layer).
-
 ---
-
-## The libraries in the repo
-
-[facil.io](http://facil.io) is comprised of the following libraries that can be found in this repository:
-
-* [`libasync`](docs/libasync.md) - A native POSIX (`pthread`) thread pool.
-
-* [`libreact`](docs/libreact.md) - KQueue/EPoll abstraction.
-
-* [`libsock`](docs/libsock.md) - Non-Blocking socket abstraction with `libreact` support.
-
-* [`libserver`](docs/libserver.md) - a server building library.
-
-* The HTTP/1.1 protocol (for `libserver`).
-
-* The Websocket protocol (for `libserver` and HTTP/1.1).
-
-## A word about concurrency
-
-It should be notes that network applications always have to keep concurrency in mind. For instance, the connection might be closed by one machine while the other is still preparing (or writing) it's response.
-
-Worst, while the response is being prepared, a new client might connect to the system with the newly available (same) file descriptor, so the finalized response might get sent to the wrong client!
-
-`libsock` and `libserver` protect us from such scenarios.
-
-If you will use `libserver`'s multi-threading mode, it's concurrency will be limited to the `on_ready`, `ping` and `on_shutdown` callbacks. These callbacks should avoid using/setting any protocol specific information, or collisions might ensue.
-
-All other callbacks (`on_data`, `on_close` and any server tasks initiated with `server_each` or `server_task`) will be performed sequentially for each connection, protecting a connection's data from corruption. While two concurrent connections might perform tasks at the same time, no single connection will perform more then one task at a time (unless you ask it to do su, using `async_run`).
-
-In addition to multi-threading, `libserver` allows us to easily setup the network service's concurrency using processes (`fork`ing), which act differently then threads (i.e. memory space isn't shared, so that processes don't share accepted connections).
-
-For best results, assume everything could run concurrently. `libserver` will do it's best to prevent collisions, but it is a generic library, so it might not know what to expect from your application.
-
----
-
-## [`http`](docs/http.md) - a protocol for the web
-
-All these libraries are used in a Ruby server I'm re-writing, which has native Websocket support ([Iodine](https://github.com/boazsegev/iodine)). Concurrency in Ruby is complicated, so I had the HTTP protocol layer avoid "Ruby-land" until the request parsing is complete, writing a light HTTP parser in C and attaching it to the `libserver`'s protocol specs.
-
-I should note the server I'm writing is mostly for x86 architectures and it uses unaligned memory access to 64bit memory "words". If you're going to use the HTTP parser on a machine that requires aligned memory access, some code would need to be reviewed.
-
-The code is just a few helper settings and mega-functions (I know, refactoring will make it easier to maintain). The HTTP parser destructively edits the received headers and forwards a `http_request_s *` object to the `on_request` callback. This minimizes data copying and speeds up the process.
-
-The HTTP protocol provides a built-in static file service and allows us to limit incoming request data sizes in order to protect server resources. The header size limit adjustable, but will be hardcoded during compilation (it's set to 8KB, which is also the limit on some proxies and intermediaries), securing the server from bloated header data DoS attacks. The incoming data size limit is dynamic.
-
-Using this library requires all the files in the `src` folder for this repository, including the subfolder `http`. The `http` files are in a separate folder and the makefile in this project supports subfolders. You might want to place all the files in the same folder if you use these source files in a different project.
-
-## [`Websocket`](src/http/websockets.h) - for real-time web applications
-
-At some point I decided to move all the network logic from my [Ruby Iodine project](https://github.com/boazsegev/iodine) to C. This was, in no small part, so I could test my code and debug it with more ease (especially since I still test the network aspect using ad-hock code snippets and benchmarking tools).
-
-This was when the `Websockets` library was born. It builds off the `http` server and allows us to either "upgrade" the HTTP protocol to Websockets or continue with an HTTP response.
-
-I should note the the `Websockets` library, similarly to the HTTP parser, uses unaligned memory access to 64bit memory "words". It's good enough for the systems I target, but if you're going to use the library on a machine that requires aligned memory access, some code would need to be reviewed and readjusted.
-
-Using this library, building a Websocket server in C just got super easy, as the example at the top of this page already demonstrated.
-
-The Websockets implementation uses the `bscrypt` library for the Base64 encoding and SHA-1 hashing that are part of the protocol's handshake.
-
----
-
-That's it for now. I'm still working on these as well as on `bscrypt` and SSL/TLS support (adding OpenSSL might be easy if you know the OpenSSL framework, but I think their API is terrible and I'm looking into alternatives).
 
 ## Forking, Contributing and all that Jazz
 
