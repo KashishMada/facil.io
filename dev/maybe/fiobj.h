@@ -40,6 +40,8 @@ typedef enum {
   FIOBJ_T_ARRAY,
   /** A Hash Table object. Hash keys MUST be Symbol objects. */
   FIOBJ_T_HASH,
+  /** A Hash Table key-value pair. This is available when using `fiobj_each`. */
+  FIOBJ_T_HASH_COUPLET,
   /** An IO object containing an `intptr_t` as a `fd` (File Descriptor). */
   FIOBJ_T_IO,
   /** A temporary File object containing a `FILE *`. */
@@ -74,8 +76,10 @@ Generic Object API
 ***************************************************************************** */
 
 /**
- * Increases an object's reference count. A deep copy will be performed for
- * Arrays and Hashes, although non-collection types will be copied by reference.
+ * Increases an object's (and any nested object's) reference count.
+ *
+ * Future implementations might provide a (deep) copy for Arrays and Hashes...
+ * We don't need this feature just yet, so I'm not working on it.
  */
 fiobj_s *fiobj_dup(fiobj_s *);
 
@@ -107,20 +111,19 @@ void fiobj_free(fiobj_s *);
  *
  * If the callback returns -1, the loop is broken. Any other value is ignored.
  */
-void fiobj_each(fiobj_s *, int (*task)(fiobj_s *obj, fiobj_s *name, void *arg),
-                void *arg);
+void fiobj_each(fiobj_s *, int (*task)(fiobj_s *obj, void *arg), void *arg);
 
 /* *****************************************************************************
 NULL, TRUE, FALSE API
 ***************************************************************************** */
 
-/** Retruns a NULL object. */
+/** Retruns a NULL object. Use `fiobj_free` to free memory.*/
 fiobj_s *fiobj_null(void);
 
-/** Retruns a TRUE object. */
+/** Retruns a TRUE object. Use `fiobj_free` to free memory. */
 fiobj_s *fiobj_true(void);
 
-/** Retruns a FALSE object. */
+/** Retruns a FALSE object. Use `fiobj_free` to free memory. */
 fiobj_s *fiobj_false(void);
 
 /* *****************************************************************************
@@ -146,7 +149,7 @@ fiobj_s *fiobj_num_new(int64_t num);
 fiobj_s *fiobj_float_new(long double num);
 
 /**
- * Return's a Number's value.
+ * Returns a Number's value.
  *
  * If a String or Symbol are passed to the function, they will be
  * parsed assuming base 10 numerical data.
@@ -156,7 +159,7 @@ fiobj_s *fiobj_float_new(long double num);
 int64_t fiobj_obj2num(fiobj_s *obj);
 
 /**
- * Return's a Float's value.
+ * Returns a Float's value.
  *
  * If a String or Symbol are passed to the function, they will be
  * parsed assuming base 10 numerical data.
@@ -199,7 +202,7 @@ void fio_ltoa(char *dest, int64_t num, uint8_t base);
 fiobj_s *fiobj_str_new(const char *str, size_t len);
 
 /**
- * Return's a C String (NUL terminated) using the `fio_string_s` data type.
+ * Returns a C String (NUL terminated) using the `fio_string_s` data type.
  *
  * The Sting in binary safe and might contain NUL bytes in the middle as well as
  * a terminating NUL.
@@ -344,5 +347,21 @@ int fiobj_hash_delete(fiobj_s *hash, fiobj_s *sym);
  * none.
  */
 fiobj_s *fiobj_hash_get(fiobj_s *hash, fiobj_s *sym);
+
+/**
+ * If object is a Hash couplet (occurs in `fiobj_each`), returns the key
+ * (Symbol) from the key-value pair.
+ *
+ * Otherwise returns NULL.
+ */
+fiobj_s *fiobj_hash_sym(fiobj_s *obj);
+
+/**
+ * If object is a Hash couplet (occurs in `fiobj_each`), returns the object
+ * (the value) from the key-value pair.
+ *
+ * Otherwise returns NULL.
+ */
+fiobj_s *fiobj_hash_obj(fiobj_s *obj);
 
 #endif
