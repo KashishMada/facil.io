@@ -1,21 +1,14 @@
 /*
-Copyright: Boaz segev, 2017
-License: MIT except for any non-public-domain algorithms (none that I'm aware
-of), which might be subject to their own licenses.
+Copyright: Boaz segev, 2016-2017
+License: MIT
 
-Feel free to copy, use and enjoy in accordance with to the license(s).
+Feel free to copy, use and enjoy according to the license provided.
 */
 #ifndef H_REDIS_ENGINE_H
-/**
-This is a simple, optimistic Redis engine that matches the requirements of
-facil.io's pub/sub engine design.
-
-The engine is optimistic, meanning the engine will never report a failed
-subscription or publication... it will simply try until successful.
-*/
 #define H_REDIS_ENGINE_H
+
+#include "fiobj.h"
 #include "pubsub.h"
-#include "resp.h"
 
 /* support C++ */
 #ifdef __cplusplus
@@ -48,7 +41,6 @@ before polling on the connection's protocol.
 function names speak for themselves ;-)
 */
 pubsub_engine_s *redis_engine_create(struct redis_engine_create_args);
-
 #define redis_engine_create(...)                                               \
   redis_engine_create((struct redis_engine_create_args){__VA_ARGS__})
 
@@ -59,9 +51,10 @@ back using the optional callback. `udata` is passed along untouched.
 The message will be repeated endlessly until a response validates the fact that
 it was sent (or the engine is destroyed).
 */
-intptr_t redis_engine_send(pubsub_engine_s *engine, resp_object_s *data,
-                           void (*callback)(pubsub_engine_s *e,
-                                            resp_object_s *reply, void *udata),
+intptr_t redis_engine_send(pubsub_engine_s *engine, fiobj_s *command,
+                           fiobj_s *data,
+                           void (*callback)(pubsub_engine_s *e, fiobj_s *reply,
+                                            void *udata),
                            void *udata);
 
 /**
@@ -69,10 +62,11 @@ See the {pubsub.h} file for documentation about engines.
 
 function names speak for themselves ;-)
 */
-void redis_engine_destroy(const pubsub_engine_s *engine);
+void redis_engine_destroy(pubsub_engine_s *engine);
 
+/* support C++ */
 #ifdef __cplusplus
-} /* extern "C" */
+}
 #endif
 
-#endif
+#endif /* H_REDIS_ENGINE_H */
