@@ -1,3 +1,7 @@
+---
+title: facil.io - Core Dynamic Array Type
+toc: true
+---
 # Simple Dynamic Arrays
 
 The simple dynamic array offers a simple data structure that manages only it's own memory (but not the memory of any objects placed in the array).
@@ -125,7 +129,7 @@ Iterates through the list using a `for` loop.
 
 Access the data with `pos.obj` and it's index with `pos.i`.
 
-The `pos` variable can be named however you please (i.e. `FIO_ARY_FOR(&bar, foo)`).
+The `pos` variable can be named however you please (i.e. `FIO_ARY_FOR(&bar, foo)` for `foo.i` and `foo.obj`).
 
 ### the `fio_ary_each` function
 
